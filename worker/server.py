@@ -60,7 +60,7 @@ def start_job(kind, params):
         status = "complete"
         try:
             if kind == "scan":
-                result = scan(p, progress, cancel, params.get("start", 0), params.get("end"), params.get("force", False))
+                result = scan(p, progress, cancel, params.get("start", 0), params.get("end"), params.get("force", False), params.get("apiKey", ""))
                 if not p.data["cues"]:
                     progress({"stage": "scan", "status": "complete", "message": "未识别到字幕，请检查区域与语言后重试。"})
             elif kind == "review":

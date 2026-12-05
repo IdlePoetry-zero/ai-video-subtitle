@@ -299,7 +299,7 @@ class Project:
                 dynamic = changes["dynamic"]
                 if not isinstance(dynamic, dict) or 'exclusions' not in dynamic or set(dynamic)-{'exclusions', 'profile', 'review_regions', 'shards', 'interval'} or not isinstance(dynamic['exclusions'], list) or len(dynamic['exclusions']) > 20:
                     raise ValueError("全画面模式排除配置无效。")
-                if dynamic.get('profile', 'legacy') not in ('legacy', 'enhanced'):
+                if dynamic.get('profile', 'legacy') not in ('legacy', 'enhanced', 'vision'):
                     raise ValueError('全画面识别质量配置无效。')
                 if 'shards' in dynamic and (not isinstance(dynamic['shards'], int) or not 1 <= dynamic['shards'] <= 8):
                     raise ValueError('并行分片数需为 1 到 8 的整数。')
@@ -396,10 +396,10 @@ def event_to_cue(event):
             "recognition_issue": "多帧识别存在差异" if len(counts) > 1 else ("文字识别置信度较低" if counts[best]["confidence"] < .6 else ""), "issues": []}
 
 
-def scan(project, emit=lambda value: None, cancel=None, start=0., end=None, force=False):
+def scan(project, emit=lambda value: None, cancel=None, start=0., end=None, force=False, key=""):
     if project.data.get("recognition_mode") == "dynamic":
         from worker.dynamic import scan_dynamic
-        return scan_dynamic(project, emit, cancel, start, end, force)
+        return scan_dynamic(project, emit, cancel, start, end, force, key)
     if project.data.get("recognition_mode") == "progressive_hq":
         from worker.quality import scan_quality
         return scan_quality(project, emit, cancel, start, end, force)

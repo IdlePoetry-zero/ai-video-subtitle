@@ -341,7 +341,11 @@ def eligible(cue):
     return not cue.get('ignored') and cue.get('dynamic_verified',False)
 
 
-def scan_dynamic(project,emit=lambda value:None,cancel=None,start=0.,end=None,force=False):
+def scan_dynamic(project,emit=lambda value:None,cancel=None,start=0.,end=None,force=False,key=''):
+    data=project.data
+    if (data.get('dynamic') or {}).get('profile')=='vision':
+        from worker.vision_blocks import scan_vision
+        return scan_vision(project,emit,cancel,start,end,key)
     cancel=cancel or threading.Event();data=project.data;meta=probe(data['meta']['path']);fingerprint=file_fingerprint(meta['path'])
     if data.get('fingerprint_version')==1 and fingerprint!=data['fingerprint']:raise ValueError('原视频内容已经变化，请创建新项目。')
     end=min(meta['duration'],end if end is not None else meta['duration'])
@@ -520,7 +524,7 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
         if not eligible(cue):continue
         if not cue.get('translation','').strip() or cue.get('translation_status')=='stale':raise ValueError('存在已确认但尚未完成翻译的事件，请先翻译或校对。')
         cue_style={**style,'mode':cue.get('render_mode',style['mode']) if style['mode']!='above' else 'above'}
-        enhanced=data.get('dynamic',{}).get('profile')=='enhanced' and not cue.get('manual')
+        enhanced=data.get('dynamic',{}).get('profile') in ('enhanced','vision') and not cue.get('manual')
         fitted=layout(cue,data['meta'],cue_style,enhanced)
         if not fitted['fits']:raise ValueError('译文无法放入字幕框，请调整区域、字号或译文后导出。')
         left,top,right,bottom=fitted['box'];mid_x=(left+right)//2;mid_y=(top+bottom)//2

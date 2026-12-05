@@ -139,7 +139,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('studio:request', async (event, method, params = {}) => {
     assertSender(event);
     if (!methods.has(method)) throw new Error('不支持该操作。');
-    if (method === 'translate' || method === 'review') params = { ...params, apiKey };
+    if (method === 'translate' || method === 'review' || method === 'scan') params = { ...params, apiKey };
     if (method === 'create') directories.add(path.resolve(params.directory));
     const result = await rpc(method, params);
     if (method === 'dependencies') smokeDependencies = result;
