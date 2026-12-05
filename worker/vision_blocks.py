@@ -45,7 +45,7 @@ def _config(project):
     return {**{'baseUrl': '', 'model': '', 'glossary': ''}, **project.data.get('translation', {})}
 
 
-def request_blocks(image, config, key, timeout=90):
+def request_blocks(image, config, key, timeout=90, prompt=None, single=False):
     base = (config.get('baseUrl') or '').rstrip('/')
     model = (config.get('model') or '').strip()
     parsed = urlparse(base)
@@ -63,7 +63,7 @@ def request_blocks(image, config, key, timeout=90):
     payload = {'model': model, 'messages': [
         {'role': 'system', 'content': '你是字幕识别与翻译器，只输出 JSON。'},
         {'role': 'user', 'content': [
-            {'type': 'text', 'text': PROMPT},
+            {'type': 'text', 'text': prompt or PROMPT},
             {'type': 'image_url', 'image_url': {
                 'url': 'data:image/jpeg;base64,' + base64.b64encode(buffer.getvalue()).decode(),
                 'detail': 'high'}}]}],
@@ -84,6 +84,12 @@ def request_blocks(image, config, key, timeout=90):
         raise RuntimeError('无法连接视觉模型或响应超时。') from None
     content = body['choices'][0]['message']['content']
     value = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip()))
+    if isinstance(value, list):
+        value = {'blocks': value}
+    if not value.get('blocks') and value.get('text'):
+        # Single-crop prompt: the model answers with one {"text","chinese"} pair.
+        value = {'blocks': [{'box': [0., 0., 1., 1.], 'text': value.get('text'),
+                             'chinese': value.get('chinese')}]}
     blocks = []
     for block in value.get('blocks') or []:
         if not isinstance(block, dict):
@@ -103,6 +109,23 @@ def request_blocks(image, config, key, timeout=90):
         w = min(max(w, .01), 1. - x); h = min(max(h, .01), 1. - y)
         blocks.append({'box': [x, y, w, h], 'text': text, 'chinese': chinese})
     return blocks
+
+
+SINGLE_PROMPT = (
+    '这是一条字幕的截图。转录其中的原文，并翻译成简体中文。'
+    '只返回 JSON：{"text":"原文","chinese":"简体中文译文"}。看不清时两项都返回空字符串。'
+)
+
+
+def request_block(image, config, key, timeout=90):
+    """Read one subtitle crop; cheaper and more accurate than a full frame."""
+    for _ in range(2):
+        blocks = request_blocks(image, config, key, timeout=timeout, prompt=SINGLE_PROMPT, single=True)
+        if blocks:
+            block = max(blocks, key=lambda item: len(item['text']))
+            if block['text']:
+                return block['text'], block['chinese']
+    return '', ''
 
 
 def _iou(a, b):

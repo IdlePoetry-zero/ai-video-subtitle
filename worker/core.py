@@ -99,11 +99,16 @@ class VisionOCR:
                 readable.append(item)
         result["items"] = readable
         result["unreadable"] = False
+        weak = []
         for box in result.get("unreadable_boxes", []):
             x, y, w, h = box
             patch = pixels[max(0, int(y * height)):min(height, math.ceil((y + h) * height)), max(0, int(x * width)):min(width, math.ceil((x + w) * width))]
             if patch.size and float(np.percentile(patch, 95) - np.percentile(patch, 5)) >= 35:
                 result["unreadable"] = True
+                weak.append(list(box))
+        # Keep the boxes of text the local model could not read so callers can
+        # still know where a subtitle block is (needed by the hybrid scanner).
+        result["unreadable_boxes"] = weak
         # Group separate words detected on the same visual row.
         rows = []
         for item in sorted(result.get("items", []), key=lambda i: (i["box"][1], i["box"][0])):
@@ -299,7 +304,7 @@ class Project:
                 dynamic = changes["dynamic"]
                 if not isinstance(dynamic, dict) or 'exclusions' not in dynamic or set(dynamic)-{'exclusions', 'profile', 'review_regions', 'shards', 'interval'} or not isinstance(dynamic['exclusions'], list) or len(dynamic['exclusions']) > 20:
                     raise ValueError("全画面模式排除配置无效。")
-                if dynamic.get('profile', 'legacy') not in ('legacy', 'enhanced', 'vision'):
+                if dynamic.get('profile', 'legacy') not in ('legacy', 'enhanced', 'vision', 'hybrid'):
                     raise ValueError('全画面识别质量配置无效。')
                 if 'shards' in dynamic and (not isinstance(dynamic['shards'], int) or not 1 <= dynamic['shards'] <= 8):
                     raise ValueError('并行分片数需为 1 到 8 的整数。')

@@ -60,3 +60,29 @@ def test_cue_box_stays_inside_frame():
     event = {'box': [.92, .95, .08, .04], 'text': 'x', 'chinese': '中', 'start': 1., 'last': 1.5, 'hits': 1}
     x, y, w, h = _cue(event, 5., 1.)['box']
     assert x + w <= 1. + 1e-9 and y + h <= 1. + 1e-9
+
+
+def test_cluster_keeps_two_bubbles_apart():
+    from worker.hybrid_blocks import cluster_boxes
+    boxes = [[.10, .30, .20, .06], [.12, .37, .18, .06], [.70, .20, .20, .06]]
+    merged = cluster_boxes(boxes, 16 / 9)
+    assert len(merged) == 2
+    left = min(merged, key=lambda box: box[0])
+    assert abs(left[0] - .10) < 1e-6 and abs(left[3] - .13) < 1e-6
+
+
+def test_cluster_joins_a_wrapped_line():
+    from worker.hybrid_blocks import cluster_boxes
+    boxes = [[.30, .40, .30, .05], [.32, .46, .26, .05]]
+    merged = cluster_boxes(boxes, 16 / 9)
+    assert len(merged) == 1
+
+
+def test_layout_signature_ignores_jitter_and_flags_change():
+    from worker.hybrid_blocks import layout_changed
+    base = [[.10, .30, .20, .06], [.70, .20, .20, .06]]
+    jitter = [[.101, .302, .199, .061], [.699, .201, .201, .059]]
+    moved = [[.10, .30, .20, .06], [.70, .20, .20, .06], [.10, .60, .20, .06]]
+    assert layout_changed(base, base) is False
+    assert layout_changed(base, jitter) is False
+    assert layout_changed(base, moved) is True
