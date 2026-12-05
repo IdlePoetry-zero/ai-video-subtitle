@@ -18,6 +18,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import numpy as np
@@ -139,9 +141,12 @@ class BlockTracker:
                     continue
                 overlap = _iou(event['box'], block['box'])
                 text = _similar(event['text'], block['text'])
-                if overlap < .2 and text < .7:
+                # A different sentence must not hijack an existing event just
+                # because the boxes overlap; require text agreement, or a very
+                # close box with at least partial text agreement.
+                if not ((text >= .6 and overlap >= .1) or (overlap >= .5 and text >= .35)):
                     continue
-                value = overlap * .6 + text * .4
+                value = overlap * .4 + text * .6
                 if value > score:
                     best, score = index, value
             if best is None:
@@ -188,7 +193,7 @@ def _cue(event, end, interval):
     # comfortable line height per reported line so the cover hides every line.
     lines = max(1, len([line for line in event['text'].splitlines() if line.strip()]))
     centre_y = box[1] + box[3] / 2
-    height = max(box[3] * 1.2, .054 * lines)
+    height = max(box[3] * 1.3, .056 * lines)
     y = min(max(0., centre_y - height / 2), 1. - height)
     x = min(max(0., box[0] - pad_x), 1.)
     w = min(1. - x, box[2] + pad_x * 2); h = min(1. - y, height)
@@ -237,19 +242,34 @@ def scan_vision(project, emit=lambda value: None, cancel=None, start=0., end=Non
 
     tracker = BlockTracker(interval)
     started = saved = time.monotonic()
+    workers = max(1, min(8, int(os.environ.get('STUDIO_VISION_WORKERS') or 4)))
+    pending = deque()
+    pool = ThreadPoolExecutor(max_workers=workers)
+
+    def consume(at, blocks):
+        checkpoint['calls'] += 1
+        tracker.observe(at, blocks)
+        checkpoint['cursor'] = at
+        if time.monotonic() - saved >= 1.2:
+            project.save()
+            emit({'stage': 'scan', 'status': 'running', 'time': at, 'total': end,
+                  'count': len(tracker.closed) + len(tracker.active),
+                  'message': f'视觉多块识别：已找到 {len(tracker.closed) + len(tracker.active)} 条字幕'})
+            return True
+        return False
+
     try:
         for at, image in frames(meta['path'], start, end, interval, meta):
             if cancel.is_set():
                 raise Cancelled()
-            blocks = request_blocks(image, config, key)
-            checkpoint['calls'] += 1
-            tracker.observe(at, blocks)
-            checkpoint['cursor'] = at
-            if time.monotonic() - saved >= 1.2:
-                project.save()
-                emit({'stage': 'scan', 'status': 'running', 'time': at, 'total': end,
-                      'count': len(tracker.closed) + len(tracker.active),
-                      'message': f'视觉多块识别：已找到 {len(tracker.closed) + len(tracker.active)} 条字幕'})
+            pending.append((at, pool.submit(request_blocks, image, config, key)))
+            while len(pending) > workers:
+                done_at, future = pending.popleft()
+                if consume(done_at, future.result()):
+                    saved = time.monotonic()
+        while pending:
+            done_at, future = pending.popleft()
+            if consume(done_at, future.result()):
                 saved = time.monotonic()
         events = tracker.finish(end)
         cues = [_cue(event, end, interval) for event in events]
