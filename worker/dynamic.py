@@ -346,6 +346,9 @@ def scan_dynamic(project,emit=lambda value:None,cancel=None,start=0.,end=None,fo
     if (data.get('dynamic') or {}).get('profile')=='vision':
         from worker.vision_blocks import scan_vision
         return scan_vision(project,emit,cancel,start,end,key)
+    if (data.get('dynamic') or {}).get('profile')=='hybrid':
+        from worker.hybrid_blocks import scan_hybrid
+        return scan_hybrid(project,emit,cancel,start,end,key)
     cancel=cancel or threading.Event();data=project.data;meta=probe(data['meta']['path']);fingerprint=file_fingerprint(meta['path'])
     if data.get('fingerprint_version')==1 and fingerprint!=data['fingerprint']:raise ValueError('原视频内容已经变化，请创建新项目。')
     end=min(meta['duration'],end if end is not None else meta['duration'])

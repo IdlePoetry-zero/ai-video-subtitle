@@ -23,7 +23,7 @@ VERSION = 'hybrid-trigger-v1'
 DEFAULT_INTERVAL = .5
 
 MIN_CALL_GAP = 1.0     # never spend two calls closer together than this
-MAX_CALL_GAP = 8.0     # back off this far when a call finds nothing new
+MAX_CALL_GAP = 4.0     # back off this far when a call finds nothing new
 
 
 def _units(box, aspect):
@@ -100,6 +100,20 @@ def layout_changed(previous, current, tolerance=.02):
     return False
 
 
+def _union(a, b):
+    x0 = min(a[0], b[0]); y0 = min(a[1], b[1])
+    x1 = max(a[0] + a[2], b[0] + b[2]); y1 = max(a[1] + a[3], b[1] + b[3])
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+def _union_all(boxes):
+    result = list(boxes[0])
+    for box in boxes[1:]:
+        result = _union(result, box)
+    return result
+
+
+
 def _iou(a, b):
     ax1, ay1 = a[0] + a[2], a[1] + a[3]
     bx1, by1 = b[0] + b[2], b[1] + b[3]
@@ -155,10 +169,18 @@ def scan_hybrid(project, emit=lambda value: None, cancel=None, start=0., end=Non
             checkpoint['cursor'] = at
 
             changed = layout_changed(previous, clusters)
+            # A block that appears is the strongest signal there is; never let a
+            # back-off window swallow a new line of dialogue.
+            appeared = previous is not None and len(clusters) > len(previous)
             previous = clusters
-            if changed and (at - last_call >= call_gap or last_call < 0) and config.get('baseUrl'):
+            # A block the OCR sees but no event owns means the model missed it.
+            orphan = any(not any(_iou(event['box'], cluster) > .2 for event in active) for cluster in clusters)
+            due = at - last_call >= (MIN_CALL_GAP if appeared else call_gap)
+            if (changed or appeared or orphan) and due and config.get('baseUrl'):
                 try:
                     blocks = request_blocks(image, config, key)
+                    if not blocks and clusters:
+                        blocks = request_blocks(image, config, key)
                 except Exception:
                     blocks = []
                 checkpoint['vision_calls'] += 1
@@ -192,8 +214,12 @@ def scan_hybrid(project, emit=lambda value: None, cancel=None, start=0., end=Non
             # extend every block the OCR still sees, expire the ones it lost
             keep = []
             for event in active:
-                if any(_iou(event['box'], cluster) > .2 for cluster in clusters):
+                seen = [cluster for cluster in clusters if _iou(event['box'], cluster) > .2]
+                if seen:
                     event['last'] = max(event['last'], at)
+                    # Grow the cover with the local text box: animations finish
+                    # drawing after the call that created the event.
+                    event['cover'] = _union(event.get('cover', event['box']), _union_all(seen))
                 if at - event['last'] > interval * 1.6:
                     finished.append(event)
                 else:
@@ -214,7 +240,7 @@ def scan_hybrid(project, emit=lambda value: None, cancel=None, start=0., end=Non
     for event in finished:
         if not event['source']:
             continue
-        cue = _cue({'box': event['box'], 'text': event['source'], 'chinese': event['translation'],
+        cue = _cue({'box': event.get('cover', event['box']), 'text': event['source'], 'chinese': event['translation'],
                     'start': event['start'], 'last': event['last'], 'hits': event['hits']}, end, interval)
         cue['confidence'] = 1.
         cue['translation_status'] = 'translated'
